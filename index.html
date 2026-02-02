@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>AI Medical X-ray Analyzer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+<style>
+*{box-sizing:border-box;font-family:"Segoe UI",sans-serif}
+body{
+  margin:0;
+  min-height:100vh;
+  background:#eef3ff;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+}
+.container{
+  background:white;
+  width:1100px;
+  max-width:95%;
+  padding:30px;
+  border-radius:20px;
+  box-shadow:0 25px 60px rgba(0,0,0,.15);
+}
+h1{text-align:center;margin-bottom:25px}
+.mode-buttons{
+  display:flex;
+  justify-content:center;
+  gap:15px;
+  margin-bottom:20px;
+}
+.mode-buttons button{
+  padding:10px 25px;
+  border-radius:30px;
+  border:none;
+  font-weight:600;
+  cursor:pointer;
+  background:#e9edf7;
+}
+.mode-buttons button.active{
+  background:#4b6cff;
+  color:white;
+}
+.main{
+  display:grid;
+  grid-template-columns:1.2fr 1fr;
+  gap:25px;
+}
+.card{
+  background:#f9fbff;
+  border-radius:15px;
+  padding:20px;
+}
+.upload-box{
+  border:2px dashed #4b6cff;
+  border-radius:15px;
+  padding:20px;
+  text-align:center;
+}
+.upload-box label{font-weight:600;cursor:pointer}
+.upload-box p{font-size:14px;color:#666}
+input[type=file]{display:none}
+.preview{
+  margin-top:15px;
+  display:flex;
+  justify-content:center;
+}
+.preview img,.preview canvas{
+  max-width:100%;
+  max-height:350px;
+  object-fit:contain;
+  border-radius:15px;
+  box-shadow:0 10px 30px rgba(0,0,0,.2);
+}
+.medical-panel h2{margin:0 0 15px 0;font-size:18px}
+.bar{margin-bottom:12px}
+.bar-label{
+  display:flex;
+  justify-content:space-between;
+  font-size:14px;
+  margin-bottom:4px;
+}
+.bar-track{
+  width:100%;
+  height:10px;
+  background:#e3e7f3;
+  border-radius:10px;
+  overflow:hidden;
+}
+.bar-fill{
+  height:100%;
+  width:0%;
+  background:linear-gradient(90deg,#4b6cff,#00c6ff);
+  transition:width .4s ease;
+}
+.solution{
+  margin-top:20px;
+  padding:15px;
+  border-radius:12px;
+  background:#eef3ff;
+  font-size:14px;
+}
+.solution strong{display:block;margin-bottom:5px}
+button.analyze{
+  margin-top:15px;
+  padding:10px 30px;
+  border-radius:25px;
+  border:none;
+  background:#4b6cff;
+  color:white;
+  cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+<h1>🫁 AI Medical X-ray Analyzer</h1>
+
+<div class="mode-buttons">
+  <button id="btnUpload" class="active">📂 Upload</button>
+  <button id="btnWebcam">📷 Webcam (Realtime)</button>
+</div>
+
+<div class="main">
+  <!-- LEFT -->
+  <div class="card">
+    <div id="uploadSection">
+      <div class="upload-box">
+        <label for="imageUpload">Upload X-ray (JPG / PNG)</label>
+        <p>Klik untuk memilih gambar</p>
+        <input type="file" id="imageUpload" accept="image/*">
+      </div>
+      <div class="preview">
+        <img id="previewImage">
+      </div>
+      <div style="text-align:center">
+        <button class="analyze" onclick="predictUpload()">🔍 Analisa</button>
+      </div>
+    </div>
+
+    <div id="webcamSection" style="display:none">
+      <div class="preview" id="webcam-container"></div>
+    </div>
+  </div>
+
+  <!-- RIGHT -->
+  <div class="card medical-panel">
+    <h2>📊 Hasil Prediksi</h2>
+    <div id="bars"></div>
+
+    <div class="solution" id="solutionBox">
+      <strong>ℹ️ Solusi Medis</strong>
+      Menunggu analisis...
+    </div>
+  </div>
+</div>
+</div>
+
+<script>
+/* ================= CONFIG ================= */
+const MODEL_URL="https://teachablemachine.withgoogle.com/models/mQ7YrY1gf/"; // GANTI JIKA PERLU
+
+const medicalInfo={
+  "Tuberculosis":{
+    diagnosis:"Batuk kronis >2–3 minggu, sering berdahak/berdarah, berat badan turun.",
+    therapy:"Pengobatan jangka panjang minimal 6 bulan tanpa putus.",
+    drug:"Rifampisin, Isoniazid, Pirazinamid, Etambutol."
+  },
+  "Viral Pneumonia":{
+    diagnosis:"Sesak napas, demam, nyeri otot, gejala mirip flu.",
+    therapy:"Manajemen gejala dan pemantauan medis.",
+    drug:"Antivirus sesuai penyebab (mis. Oseltamivir), Parasetamol."
+  },
+  "Corona":{
+    diagnosis:"Demam tinggi, batuk kering, anosmia, sesak napas.",
+    therapy:"Isolasi mandiri / rawat inap sesuai tingkat keparahan.",
+    drug:"Paxlovid / Molnupiravir, Deksametason (kasus berat)."
+  },
+  "Bacterial Pneumonia":{
+    diagnosis:"Demam tinggi mendadak, nyeri dada, batuk berdahak kental.",
+    therapy:"Penanganan cepat untuk mencegah komplikasi.",
+    drug:"Amoksisilin, Azitromisin, atau Levofloksasin."
+  },
+  "Normal":{
+    diagnosis:"Tidak ditemukan kelainan signifikan pada paru.",
+    therapy:"Tidak diperlukan terapi khusus.",
+    drug:"—"
+  }
+};
+
+let model, webcam=null;
+let currentMode="upload";
+let webcamLoopId=null;
+let predictInterval=null;
+
+/* BUFFER UNTUK AKURASI WEBCAM */
+let buffer=[];
+const BUFFER_SIZE=5;
+
+/* ================= LOAD MODEL ================= */
+(async()=>{
+  model=await tmImage.load(
+    MODEL_URL+"model.json",
+    MODEL_URL+"metadata.json"
+  );
+})();
+
+/* ================= ELEMENT ================= */
+const btnUpload=document.getElementById("btnUpload");
+const btnWebcam=document.getElementById("btnWebcam");
+const uploadSection=document.getElementById("uploadSection");
+const webcamSection=document.getElementById("webcamSection");
+const imageUpload=document.getElementById("imageUpload");
+const previewImage=document.getElementById("previewImage");
+const barsDiv=document.getElementById("bars");
+const solutionBox=document.getElementById("solutionBox");
+
+/* ================= MODE SWITCH ================= */
+btnUpload.onclick=()=>{
+  currentMode="upload";
+  btnUpload.classList.add("active");
+  btnWebcam.classList.remove("active");
+  uploadSection.style.display="block";
+  webcamSection.style.display="none";
+  stopWebcam();
+};
+
+btnWebcam.onclick=async()=>{
+  currentMode="webcam";
+  btnWebcam.classList.add("active");
+  btnUpload.classList.remove("active");
+  uploadSection.style.display="none";
+  webcamSection.style.display="block";
+  await startWebcam();
+};
+
+/* ================= UPLOAD ================= */
+imageUpload.onchange=e=>{
+  previewImage.src=URL.createObjectURL(e.target.files[0]);
+};
+
+/* ================= WEBCAM ================= */
+async function startWebcam(){
+  stopWebcam();
+  buffer=[];
+  webcam=new tmImage.Webcam(350,350,true);
+  await webcam.setup();
+  await webcam.play();
+  const c=document.getElementById("webcam-container");
+  c.innerHTML="";
+  c.appendChild(webcam.canvas);
+
+  webcamLoop();
+  realtimePredict();
+}
+
+function stopWebcam(){
+  if(webcam){webcam.stop();webcam=null;}
+  cancelAnimationFrame(webcamLoopId);
+  clearInterval(predictInterval);
+  document.getElementById("webcam-container").innerHTML="";
+}
+
+function webcamLoop(){
+  if(currentMode!=="webcam"||!webcam) return;
+  webcam.update();
+  webcamLoopId=requestAnimationFrame(webcamLoop);
+}
+
+function realtimePredict(){
+  predictInterval=setInterval(async()=>{
+    if(!webcam||!model) return;
+    const preds=await model.predict(webcam.canvas);
+    buffer.push(preds);
+    if(buffer.length>BUFFER_SIZE) buffer.shift();
+    render(averagePreds());
+  },600);
+}
+
+/* ================= PREDICT UPLOAD ================= */
+async function predictUpload(){
+  stopWebcam();
+  if(!previewImage.src) return alert("Upload gambar dulu");
+  const preds=await model.predict(previewImage);
+  render(preds);
+}
+
+/* ================= HELPER ================= */
+function averagePreds(){
+  const avg=buffer[0].map(p=>({className:p.className,probability:0}));
+  buffer.forEach(frame=>{
+    frame.forEach((p,i)=>avg[i].probability+=p.probability);
+  });
+  avg.forEach(p=>p.probability/=buffer.length);
+  return avg;
+}
+
+/* ================= RENDER ================= */
+function render(preds){
+  barsDiv.innerHTML="";
+  preds.forEach(p=>{
+    barsDiv.innerHTML+=`
+      <div class="bar">
+        <div class="bar-label">
+          <span>${p.className}</span>
+          <span>${(p.probability*100).toFixed(1)}%</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${p.probability*100}%"></div>
+        </div>
+      </div>
+    `;
+  });
+
+  const top=preds.reduce((a,b)=>a.probability>b.probability?a:b);
+  const info=medicalInfo[top.className];
+
+  solutionBox.innerHTML=`
+    <strong>🩺 ${top.className}</strong>
+    <b>Diagnosis:</b> ${info.diagnosis}<br><br>
+    <b>Terapi:</b> ${info.therapy}<br><br>
+    <b>Obat:</b> ${info.drug}
+  `;
+}
+</script>
+</body>
+</html>
